@@ -3,11 +3,16 @@ import bcrypt from "bcrypt";
 import { loginSchema, registerSchema } from "../validator/authValidator.js";
 import { prisma } from "../../db.js";
 import { Prisma } from "../../../generated/prisma/client.js";
-import { generateToken } from "../../utils/generateToken.js";
+import { cookieOptions, generateToken } from "../../utils/generateToken.js";
+
+// hashed once at startup. When the email isn't found, login still runs bcrypt.compare against this,
+// so "unknown email" takes as long as "wrong password" and response time can't reveal which emails exist
+const DUMMY_HASH = bcrypt.hashSync("dummy-password-for-timing", 10);
 
 const registerHandler = async (req, res) => {
   // validate the request body using Zod schema
-  const result = registerSchema.safeParse(req.body);
+  // ?? {} - if the body is missing (no JSON Content-Type), validate an empty object so each missing field is reported
+  const result = registerSchema.safeParse(req.body ?? {});
   if (!result.success) {
     return res
       .status(400)
@@ -52,7 +57,7 @@ const registerHandler = async (req, res) => {
 const loginHandler = async (req, res) => {
   // const { email, password } = req.body;
   // validate the request body using Zod schema
-  const result = loginSchema.safeParse(req.body);
+  const result = loginSchema.safeParse(req.body ?? {});
   if (!result.success) {
     return res
       .status(400)
@@ -63,13 +68,10 @@ const loginHandler = async (req, res) => {
 
   // check if user exist by email
   const user = await prisma.user.findUnique({ where: { email } });
-  if (!user) {
-    return res.status(401).json({ message: "Invalid email or password" });
-  }
-  // if user exist
-  //  - comaprare the password with hashed password stored in the database using bcrypt.compare()
-  const isMatch = await bcrypt.compare(password, user.passwordHash);
-  if (!isMatch) {
+  // always run bcrypt.compare, even when the user doesn't exist (against DUMMY_HASH),
+  // so both failure cases take the same time
+  const isMatch = await bcrypt.compare(password, user?.passwordHash ?? DUMMY_HASH);
+  if (!user || !isMatch) {
     return res.status(401).json({ message: "Invalid email or password" });
   }
   // if password match
@@ -82,9 +84,28 @@ const loginHandler = async (req, res) => {
       user: {
         id: user.id,
         name: user.name,
+        email: user.email,
+        createdAt: user.createdAt,
       },
     },
   });
 };
-const logoutHandler = async (req, res) => {};
-export { loginHandler, registerHandler, logoutHandler };
+const logoutHandler = async (req, res) => {
+    res.clearCookie("tasktracker_jwt",cookieOptions);
+    return res.status(200).json({status:"success",message:"Logged out successfully"})
+};
+// meHandler is protected route for deleted user or invalid token, it will return 401 status code with appropriate message
+const meHandler = async (req, res) => {
+  // req.user was set by requireAuth
+  const user = await prisma.user.findUnique({
+    where: { id: req.user.id },
+    select: { id: true, name: true, email: true, createdAt: true }, // never send passwordHash
+  });
+  // the token is valid but the user was deleted
+  if (!user) {
+    return res.status(401).json({ message: "User no longer exists" });
+  }
+  res.set("Cache-Control", "no-store"); // prevent storing the response in the browser cache, so that if the user logs out and then clicks "back" in the browser, they won't see their own data
+  return res.status(200).json({ status: "success", data: { user } });
+};
+export { loginHandler, registerHandler, logoutHandler, meHandler };
