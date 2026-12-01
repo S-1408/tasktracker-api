@@ -1,0 +1,46 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// define enums here
+enum Priority {
+  LOW
+  MEDIUM
+}
+
+enum TaskStatus {
+  ACTIVE
+  COMPLETED
+}
+
+// Define your database models 
+model User {
+  id           String @id @default(uuid()) @db.Uuid // Primary key with UUID type
+  name         String
+  email        String @unique // Unique constraint on email field
+  passwordHash String
+  createdAt    DateTime @default(now())
+  Tasks        Task[] // Relation to Task model, a user can have multiple tasks
+}
+model Task{
+  id String @id @default(uuid()) @db.Uuid // Primary key with UUID type
+  title String
+  priority Priority @default(LOW)
+  status TaskStatus @default(ACTIVE)
+  dueDate DateTime? @db.Date 
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  userId String @db.Uuid // Foreign key to User model
+  User User @relation(fields:[userId],references:[id],onDelete:Cascade) // Relation to User model and onDelete cascade to remove tasks when user is deleted
+  @@index([userId]) // Index for faster queries on userId
+}
